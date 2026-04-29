@@ -132,8 +132,12 @@ def is_duplicate(
     known_name_size: set[tuple[str, int]],
     use_checksums: bool,
 ) -> bool:
-    if use_checksums and info.md5 and info.md5 in known_hashes:
-        return True
+    if use_checksums:
+        # Checksum mode: a file with a known hash is a duplicate.
+        # If the hash is missing (some remotes don't expose it), fall back to name+size.
+        if info.md5:
+            return info.md5 in known_hashes
+        # Hash unavailable — fall back silently
     name_key = (Path(info.path).name.lower(), info.size)
     return name_key in known_name_size
 
