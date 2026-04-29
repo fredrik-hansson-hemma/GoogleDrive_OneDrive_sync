@@ -104,13 +104,13 @@ def list_media_files(remote: str, use_checksums: bool) -> dict[str, FileInfo]:
 
 def build_onedrive_index(
     onedrive_remotes: list[str], use_checksums: bool
-) -> tuple[set[str], set[tuple[str, int]]]:
+) -> tuple[set[tuple[str, str, int]], set[tuple[str, int]]]:
     """
     Scan all OneDrive remotes and return:
-      - known_hashes: set of MD5/SHA-1 strings
-      - known_name_size: set of (lowercase filename, size) tuples
+      - known_checksum_triples: set of (md5, lowercase_name, size) tuples
+      - known_name_size: set of (lowercase_name, size) tuples
     """
-    known_hashes: set[str] = set()
+    known_checksum_triples: set[tuple[str, str, int]] = set()
     known_name_size: set[tuple[str, int]] = set()
 
     for remote in onedrive_remotes:
@@ -118,28 +118,27 @@ def build_onedrive_index(
         files = list_media_files(remote, use_checksums)
         print(f"{len(files)} media files")
         for info in files.values():
+            name = Path(info.path).name.lower()
             if info.md5:
-                known_hashes.add(info.md5)
-            name_key = (Path(info.path).name.lower(), info.size)
-            known_name_size.add(name_key)
+                known_checksum_triples.add((info.md5, name, info.size))
+            known_name_size.add((name, info.size))
 
-    return known_hashes, known_name_size
+    return known_checksum_triples, known_name_size
 
 
 def is_duplicate(
     info: FileInfo,
-    known_hashes: set[str],
+    known_checksum_triples: set[tuple[str, str, int]],
     known_name_size: set[tuple[str, int]],
     use_checksums: bool,
 ) -> bool:
+    name = Path(info.path).name.lower()
     if use_checksums:
-        # Checksum mode: a file with a known hash is a duplicate.
-        # If the hash is missing (some remotes don't expose it), fall back to name+size.
         if info.md5:
-            return info.md5 in known_hashes
-        # Hash unavailable — fall back silently
-    name_key = (Path(info.path).name.lower(), info.size)
-    return name_key in known_name_size
+            # All three must match: checksum, name, and size.
+            return (info.md5, name, info.size) in known_checksum_triples
+        # Hash unavailable for this file — fall back to name+size.
+    return (name, info.size) in known_name_size
 
 
 def copy_files(
@@ -239,7 +238,7 @@ def main() -> int:
         return 1
 
     print("Step 2: Scanning OneDrive accounts for duplicates...")
-    known_hashes, known_name_size = build_onedrive_index(check_remotes, args.checksums)
+    known_checksum_triples, known_name_size = build_onedrive_index(check_remotes, args.checksums)
     print()
 
     print("Step 3: Identifying unique files...")
@@ -247,7 +246,7 @@ def main() -> int:
     duplicates: list[str] = []
 
     for path, info in gdrive_files.items():
-        if is_duplicate(info, known_hashes, known_name_size, args.checksums):
+        if is_duplicate(info, known_checksum_triples, known_name_size, args.checksums):
             duplicates.append(path)
         else:
             unique.append(path)
